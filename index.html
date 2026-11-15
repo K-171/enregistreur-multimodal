@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Séance d'enregistrement — commande par la voix, le geste et le regard</title>
+<style>
+  :root {
+    --fond: #14181D; --panneau: #1E242B; --trait: #38414B; --texte: #E8ECF0; --discret: #8C96A1;
+    --vert: #5BBF7A; --ambre: #E3A008; --rouge: #E5534B; --bleu: #5B8DEF;
+    --tuile: #262D35; --tuile-cible: #3A2F12; --tuile-action: #1F4D33;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--fond); color: var(--texte);
+               font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+  .cache { display: none !important; }
+  button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--trait);
+           background: var(--panneau); color: var(--texte); padding: 0.6em 1.2em; }
+  button.principal { background: var(--bleu); border-color: var(--bleu); color: #fff; font-weight: 600; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  input, select { font: inherit; padding: 0.45em 0.6em; border-radius: 6px; border: 1px solid var(--trait);
+                  background: #0F1317; color: var(--texte); }
+  a { color: var(--bleu); }
+
+  /* ---------- pages d'explication (accueil, test, fin) */
+  .page { max-width: 880px; margin: 0 auto; padding: 32px 24px 48px; line-height: 1.5; }
+  .page h1 { font-size: 1.7em; margin: 0 0 0.3em; }
+  .page h2 { font-size: 1.15em; margin: 1.6em 0 0.5em; color: var(--texte); }
+  .discret { color: var(--discret); }
+  .carte { background: var(--panneau); border: 1px solid var(--trait); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  .ligne { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+  .ligne label { min-width: 150px; }
+  .erreur { color: var(--rouge); }
+  .ok { color: var(--vert); }
+  .attention { color: var(--ambre); }
+  ol li, ul li { margin: 0.25em 0; }
+  .gestes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .geste { background: #0F1317; border: 1px solid var(--trait); border-radius: 10px; padding: 10px; text-align: center; }
+  .geste .emoji { font-size: 2.1em; }
+  .test { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; align-items: start; }
+  #apercu-test { width: 100%; border-radius: 10px; background: #000; aspect-ratio: 4 / 3; }
+  .voyant { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--trait); }
+  .niveau { height: 10px; background: #0F1317; border-radius: 5px; overflow: hidden; margin-top: 6px; }
+  .niveau > div { height: 100%; width: 0; background: var(--vert); transition: width 0.08s; }
+
+  /* ---------- la pièce (entraînement, calibration, séance) */
+  #salle { position: fixed; inset: 0; background: var(--fond); overflow: hidden; user-select: none; }
+  .tuile { position: absolute; width: 21vw; height: 19vh; background: var(--tuile); border: 2px solid var(--trait);
+           border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+           transition: background 0.15s, border-color 0.15s; }
+  .tuile .emoji { font-size: 5.5vh; line-height: 1.1; }
+  .tuile .nom { font-size: 2.6vh; font-weight: 700; letter-spacing: 0.08em; margin-top: 0.4vh; }
+  .tuile.cible { background: var(--tuile-cible); border-color: var(--ambre); }
+  .tuile.action { background: var(--tuile-action); border-color: var(--vert); }
+  .tuile.calib { background: #10325F; border-color: var(--bleu); }
+  #tuile-0 { left: 1.5vw; top: 2vh; } #tuile-1 { right: 1.5vw; top: 2vh; }
+  #tuile-2 { left: 1.5vw; bottom: 2vh; } #tuile-3 { right: 1.5vw; bottom: 2vh; }
+  #rappel { position: absolute; top: 2.5vh; left: 25vw; right: 25vw; display: flex; justify-content: center; gap: 2.2vw;
+            color: var(--discret); font-size: 1.75vh; }
+  #rappel span { white-space: nowrap; }
+  #centre { position: absolute; left: 25vw; right: 25vw; top: 15vh; bottom: 27vh; background: var(--panneau);
+            border: 1px solid var(--trait); border-radius: 16px; padding: 2.5vh 2vw; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; text-align: center; }
+  #titre { font-size: 4.2vh; font-weight: 700; margin-bottom: 2vh; }
+  #consigne { display: grid; grid-template-columns: auto 1fr; gap: 1.6vh 1.4vw; align-items: baseline; text-align: left; }
+  #consigne .etiquette { color: var(--discret); font-size: 2.8vh; text-align: right; }
+  #consigne .valeur { font-size: 3.4vh; font-weight: 700; }
+  #consigne .valeur.omis { color: var(--discret); font-weight: 400; }
+  #texte-libre { font-size: 2.6vh; max-width: 44vw; }
+  #reprise { margin-top: 1.2vh; color: var(--discret); font-size: 1.6vh; }
+  #barre { width: 80%; height: 1.4vh; background: #0F1317; border-radius: 1vh; margin-top: 3vh; overflow: hidden; }
+  #barre > div { height: 100%; width: 0; }
+  #barre-texte { margin-top: 0.8vh; color: var(--discret); font-size: 2vh; min-height: 2.4vh; }
+  #bas { position: absolute; left: 25vw; right: 25vw; bottom: 2vh; height: 23vh; display: flex; gap: 1.2vw;
+         align-items: flex-end; justify-content: center; }
+  #apercu-salle { height: 100%; aspect-ratio: 4 / 3; border-radius: 10px; background: #000; border: 1px solid var(--trait); }
+  #commandes-salle { display: flex; flex-direction: column; gap: 0.8vh; font-size: 1.6vh; color: var(--discret); min-width: 15vw; }
+  #commandes-salle button { font-size: 1.6vh; padding: 0.6vh 0.8vw; }
+  #message { position: absolute; left: 0; right: 0; bottom: 26vh; text-align: center; color: var(--ambre); font-size: 2vh; }
+</style>
+</head>
+<body>
+
+<!-- ======================================================================= ACCUEIL -->
+<div id="ecran-accueil" class="page">
+  <h1>Séance d'enregistrement</h1>
+  <p class="discret">Projet d'expertise, ENSAM Meknès : commander une maison intelligente par la voix, le geste et le regard.</p>
+
+  <div id="avertissement-telephone" class="carte attention cache">
+    Cette séance se fait sur un <b>ordinateur</b> (portable ou fixe) avec webcam et micro : l'écran d'un téléphone
+    est trop petit pour suivre le regard. Ouvrez ce lien sur un ordinateur.
+  </div>
+  <div id="avertissement-navigateur" class="carte attention cache"></div>
+
+  <div class="carte">
+    <b>Comment ça se passe (≈ 15 min par séance, deux séances)</b>
+    <ol>
+      <li>Vous entrez le <b>code</b> que l'on vous a donné (ex. W07) et la séance (calme, puis bruit).</li>
+      <li>On vérifie la caméra et le micro, puis un court entraînement (4 essais, rien n'est enregistré).</li>
+      <li>L'écran montre 4 appareils aux coins (lampe, store, ventilateur, télé). À chaque essai, une consigne dit
+          <b>en même temps</b> quel appareil regarder, quelle phrase dire et quel geste faire.</li>
+      <li>À la fin, un fichier <b>.zip</b> se télécharge : envoyez-le à la personne qui vous a donné le code.</li>
+    </ol>
+  </div>
+
+  <div class="carte">
+    <div class="ligne"><label for="code">Votre code</label><input id="code" maxlength="6" placeholder="W07" autocomplete="off"></div>
+    <div class="ligne"><label for="condition">Séance</label><select id="condition"></select></div>
+    <div id="condition-aide" class="discret"></div>
+  </div>
+
+  <div class="carte">
+    <b>Ce qui est enregistré, et ce qui ne l'est pas</b>
+    <ul>
+      <li><b>Pas de vidéo</b> : seulement des points calculés sur votre ordinateur (position de la main, des yeux, de la tête).</li>
+      <li>Le <b>son</b> du micro, pour la reconnaissance vocale.</li>
+      <li>Rien n'est envoyé sur Internet par cette page : tout reste sur votre ordinateur jusqu'à ce que vous envoyiez le fichier.</li>
+      <li>Votre nom n'apparaît nulle part (seulement le code). Vous pouvez arrêter à tout moment et demander la suppression de vos données.</li>
+    </ul>
+    <label class="ligne"><input type="checkbox" id="consentement"> J'ai lu ce qui précède et j'accepte de participer (j'ai 18 ans ou plus).</label>
+  </div>
+
+  <p><button id="bouton-tester" class="principal">Continuer : tester la caméra et le micro</button>
+     <span id="erreur-accueil" class="erreur"></span></p>
+</div>
+
+<!-- ======================================================================= TEST ET RÉGLAGES -->
+<div id="ecran-test" class="page cache">
+  <h1>Caméra et micro</h1>
+  <div class="test">
+    <div>
+      <canvas id="apercu-test" width="640" height="480"></canvas>
+      <p class="discret">L'image n'est pas enregistrée ; elle sert à vous placer.</p>
+    </div>
+    <div class="carte" style="margin-top:0">
+      <div id="chargement" class="attention">Chargement des modèles de reconnaissance…</div>
+      <div class="voyant"><span>Visage</span><b id="voyant-visage">—</b></div>
+      <div class="voyant"><span>Main</span><b id="voyant-main">—</b></div>
+      <div class="voyant"><span>Micro</span><b id="voyant-micro">—</b></div>
+      <div class="niveau"><div id="niveau-test"></div></div>
+      <p class="discret" style="margin-bottom:0">Levez la main à hauteur du visage : « Main » doit passer au vert.
+        Parlez : la barre du micro doit bouger.</p>
+    </div>
+  </div>
+
+  <h2>Avant de commencer</h2>
+  <ul>
+    <li>Asseyez-vous face à l'écran, à environ <b>60 cm</b> (un bras), le visage entier dans l'image.</li>
+    <li>Lumière <b>de face</b> (pas de fenêtre derrière vous). Gardez cette place pendant toute la séance.</li>
+    <li>Pour les gestes, levez la main <b>à hauteur du visage</b>, bien visible dans l'image.</li>
+    <li>Fermez les autres onglets et applications lourdes ; branchez le portable sur secteur.</li>
+  </ul>
+
+  <h2>Les 4 gestes</h2>
+  <div id="liste-gestes" class="gestes"></div>
+
+  <h2>Pendant la séance</h2>
+  <ul>
+    <li>Quand <b>« À vous ! »</b> s'affiche, faites les trois <b>en même temps</b>, naturellement : regardez l'appareil, dites la phrase, faites le geste.</li>
+    <li>Parfois une partie est à ne pas faire (« Dites : rien », « Geste : aucun », « Regardez le centre ») : c'est voulu.</li>
+    <li>Les blocs <b>« Pas de commande »</b> : faites ce qui est demandé (lire, parler, bouger) sans donner d'ordre.</li>
+    <li>Raté (fou rire, mauvais geste, quelqu'un passe) ? Touche <b>R</b> : l'essai sera refait plus loin. <b>Espace</b> : pause. <b>Échap</b> deux fois : arrêter.</li>
+  </ul>
+
+  <p>
+    <button id="bouton-entrainement" disabled>S'entraîner (4 essais, non enregistrés)</button>
+    <button id="bouton-commencer" class="principal" disabled>Commencer la séance</button>
+    <span id="erreur-test" class="erreur"></span>
+  </p>
+  <p class="discret">La séance passe en plein écran. Elle commence par la calibration du regard : fixez chaque appareil qui s'allume (10 s).</p>
+</div>
+
+<!-- ======================================================================= FIN -->
+<div id="ecran-fin" class="page cache">
+  <h1 id="fin-titre">Séance terminée, merci !</h1>
+  <div class="carte">
+    <p id="fin-etat">Préparation du fichier…</p>
+    <p>Envoyez le fichier <b id="fin-nom"></b> (dossier <i>Téléchargements</i>) à la personne qui vous a donné le code :
+       WhatsApp, mail ou Google Drive. Il pèse environ <span id="fin-taille">—</span>.</p>
+    <p><button id="bouton-retelecharger" class="principal" disabled>Télécharger à nouveau</button></p>
+  </div>
+  <div id="fin-suite" class="carte cache">
+    <b>Il reste la séance « <span id="fin-autre"></span> ».</b> Vous pouvez la faire maintenant ou plus tard (même code).
+    <p><button id="bouton-autre">Faire la séance suivante</button></p>
+  </div>
+</div>
+
+<!-- ======================================================================= LA PIÈCE -->
+<div id="salle" class="cache">
+  <div id="rappel"></div>
+  <div class="tuile" id="tuile-0"><div class="emoji"></div><div class="nom"></div></div>
+  <div class="tuile" id="tuile-1"><div class="emoji"></div><div class="nom"></div></div>
+  <div class="tuile" id="tuile-2"><div class="emoji"></div><div class="nom"></div></div>
+  <div class="tuile" id="tuile-3"><div class="emoji"></div><div class="nom"></div></div>
+  <div id="centre">
+    <div id="titre"></div>
+    <div id="consigne"></div>
+    <div id="texte-libre"></div>
+    <div id="reprise"></div>
+    <div id="barre"><div></div></div>
+    <div id="barre-texte"></div>
+  </div>
+  <div id="message"></div>
+  <div id="bas">
+    <canvas id="apercu-salle" width="320" height="240"></canvas>
+    <div id="commandes-salle">
+      <div>Micro <div class="niveau"><div id="niveau-salle"></div></div></div>
+      <div id="avancement"></div>
+      <button id="bouton-pause">Pause (Espace)</button>
+      <button id="bouton-rate">Essai raté (R)</button>
+      <button id="bouton-arreter">Arrêter (Échap ×2)</button>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { FilesetResolver, GestureRecognizer, FaceLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/vision_bundle.mjs";
+import { zipSync, strToU8 } from "https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js";
+
+// ===================================================================== constantes
+const VERSION_PAGE = "1.0.0";
+const VERSION_TASKS = "1.2.3";
+const WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION_TASKS}/wasm`;
+const MODELE_GESTES = "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/latest/gesture_recognizer.task";
+const MODELE_VISAGE = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task";
+// mêmes listes que recherche/caracteristiques.py
+const CATEGORIES_GESTES = ["None", "Closed_Fist", "Open_Palm", "Pointing_Up", "Thumb_Down", "Thumb_Up", "Victory", "ILoveYou"];
+const POINTS_VISAGE = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246,
+  263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466,
+  468, 469, 470, 471, 472, 473, 474, 475, 476, 477, 1, 10, 152, 234, 454];
+// une ligne par image (Float32) ; l'import Python en tire le format « seance-v1 »
+const COLONNES = [["t", 1], ["ts_ms", 1], ["ips", 1], ["traite_gestes", 1], ["traite_regard", 1],
+  ["main_presente", 1], ["main_cote", 1], ["main_score", 1], ["gestes", 8], ["main_image", 63], ["main_monde", 63],
+  ["visage_present", 1], ["visage_points", POINTS_VISAGE.length * 3], ["blendshapes", 52], ["pose", 16]];
+const POS = {}; let K = 0;
+for (const [nom, n] of COLONNES) { POS[nom] = K; K += n; }
+const EMOJI_GESTE = { Thumb_Up: "👍", Thumb_Down: "👎", Pointing_Up: "☝️", Closed_Fist: "✊", Open_Palm: "✋", Victory: "✌️", ILoveYou: "🤟" };
+const EMOJI_APPAREIL = { lampe: "💡", store: "🪟", ventilateur: "🌀", tele: "📺" };
+const STABILISATION_S = 1.0, ACQUISITION_S = 1.5;   // comme vision/pipelines.py (SequenceCalibration)
+const CONFIRMATION_S = 3.0;
+
+const $ = (id) => document.getElementById(id);
+const maintenant = () => performance.now();
+
+// ===================================================================== état global
+let SEANCES = null;          // seances.json
+let flux = null, video = null, canevas = null, ctx2d = null;
+let gestes = null, visage = null, modelesPrets = false, delegue = "GPU";
+let audioCtx = null, noeudAudio = null, niveauDb = -90;
+let ipsLisse = 0, dernierTs = 0, derniereImage = -1, nImages = 0, alterner = false, tempsTraitement = 0;
+let dernierResultat = { main: false, visage: false };
+let enregistrement = null;   // données de la séance en cours (null hors séance)
+let salle = null;            // déroulé en cours (entraînement ou séance)
+let participant = "", condition = "";
+let dernierZip = null, dernierNom = "";
+
+// ===================================================================== accueil
+async function chargerSeances() {
+  const r = await fetch("seances.json", { cache: "no-cache" });
+  if (!r.ok) throw new Error("seances.json introuvable");
+  SEANCES = await r.json();
+  const select = $("condition");
+  for (const [nom, aide] of Object.entries(SEANCES.conditions)) {
+    const o = document.createElement("option"); o.value = nom; o.textContent = nom; o.dataset.aide = aide; select.appendChild(o);
+  }
+  const majAide = () => { $("condition-aide").textContent = select.selectedOptions[0]?.dataset.aide || ""; };
+  select.addEventListener("change", majAide); majAide();
+  const p = SEANCES.protocole;
+  $("liste-gestes").innerHTML = p.actions.map(a =>
+    `<div class="geste"><div class="emoji">${EMOJI_GESTE[a.geste] || "✋"}</div><b>${a.verbe}</b><div class="discret">${p.noms_gestes[a.geste]}</div></div>`).join("");
+  $("rappel").innerHTML = p.actions.map(a => `<span>${EMOJI_GESTE[a.geste] || ""} ${a.verbe} = ${p.noms_gestes[a.geste]}</span>`).join("");
+  p.appareils.forEach((a, i) => {
+    $(`tuile-${i}`).querySelector(".emoji").textContent = EMOJI_APPAREIL[a.id] || "⬜";
+    $(`tuile-${i}`).querySelector(".nom").textContent = a.nom.toUpperCase();
+  });
+  const params = new URLSearchParams(location.search);
+  if (params.get("code")) $("code").value = params.get("code").toUpperCase();
+}
+
+function verifierPoste() {
+  const tactile = matchMedia("(pointer: coarse)").matches;
+  if (tactile && Math.min(screen.width, screen.height) < 700) $("avertissement-telephone").classList.remove("cache");
+  const manque = [];
+  if (!navigator.mediaDevices?.getUserMedia) manque.push("accès à la caméra");
+  if (!window.AudioWorkletNode) manque.push("traitement du son");
+  if (!window.isSecureContext) manque.push("connexion sécurisée (https)");
+  if (manque.length) {
+    const a = $("avertissement-navigateur");
+    a.textContent = `Ce navigateur ne permet pas : ${manque.join(", ")}. Utilisez Chrome ou Edge à jour.`;
+    a.classList.remove("cache");
+  }
+}
+
+$("bouton-tester").addEventListener("click", async () => {
+  const erreur = $("erreur-accueil"); erreur.textContent = "";
+  const code = $("code").value.trim().toUpperCase();
+  if (!SEANCES?.plans[code]) { erreur.textContent = "Code inconnu : vérifiez le code reçu (ex. W07)."; return; }
+  if (!$("consentement").checked) { erreur.textContent = "Cochez la case de consentement pour continuer."; return; }
+  participant = code; condition = $("condition").value;
+  $("bouton-tester").disabled = true;
+  try {
+    await ouvrirCapteurs();
+  } catch (e) {
+    erreur.textContent = `Caméra ou micro inaccessibles : ${e.message || e}. Autorisez-les (icône à gauche de l'adresse) puis réessayez.`;
+    $("bouton-tester").disabled = false; return;
+  }
+  montrer("ecran-test");
+  chargerModeles().catch(e => { $("chargement").textContent = `Modèles non chargés : ${e.message || e}. Vérifiez la connexion puis rechargez la page.`;
+                                $("chargement").className = "erreur"; });
+});
+
+function montrer(id) {
+  for (const e of ["ecran-accueil", "ecran-test", "ecran-fin", "salle"]) $(e).classList.toggle("cache", e !== id);
+}
+
+// ===================================================================== capteurs
+async function ouvrirCapteurs() {
+  if (flux) return;
+  flux = await navigator.mediaDevices.getUserMedia({
+    video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+    audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
+  video = document.createElement("video");
+  video.muted = true; video.playsInline = true; video.srcObject = flux;
+  await video.play();
+  canevas = document.createElement("canvas");
+  canevas.width = video.videoWidth || 640; canevas.height = video.videoHeight || 480;
+  ctx2d = canevas.getContext("2d", { willReadFrequently: false });
+  await ouvrirAudio();
+  planifierImage();
+}
+
+async function ouvrirAudio() {
+  audioCtx = new AudioContext();
+  const code = `
+  class Capteur extends AudioWorkletProcessor {
+    constructor() {
+      super();
+      this.ratio = sampleRate / 16000; this.bloc = new Int16Array(800); this.n = 0; this.somme = 0;
+      this.taps = null;
+      if (this.ratio > 1.0001) {           // filtre anti-repliement puis interpolation vers 16 kHz
+        const N = 63, fc = 0.45 / this.ratio; this.taps = new Float32Array(N); let s = 0;
+        for (let i = 0; i < N; i++) {
+          const m = i - (N - 1) / 2;
+          const sinc = m === 0 ? 2 * fc : Math.sin(2 * Math.PI * fc * m) / (Math.PI * m);
+          const w = 0.42 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1)) + 0.08 * Math.cos(4 * Math.PI * i / (N - 1));
+          this.taps[i] = sinc * w; s += this.taps[i];
+        }
+        for (let i = 0; i < N; i++) this.taps[i] /= s;
+        this.hist = new Float32Array(N); this.h = 0; this.prec = 0; this.pos = 0; this.idx = 0;
+      }
+    }
+    pousser(v) {
+      const s = Math.max(-1, Math.min(1, v));
+      this.bloc[this.n++] = s < 0 ? s * 32768 : s * 32767; this.somme += s * s;
+      if (this.n === 800) {
+        this.port.postMessage({ pcm: this.bloc, rms: Math.sqrt(this.somme / 800) }, [this.bloc.buffer]);
+        this.bloc = new Int16Array(800); this.n = 0; this.somme = 0;
+      }
+    }
+    process(entrees) {
+      const x = entrees[0] && entrees[0][0];
+      if (!x) return true;
+      if (!this.taps) { for (let k = 0; k < x.length; k++) this.pousser(x[k]); return true; }
+      const N = this.taps.length;
+      for (let k = 0; k < x.length; k++) {
+        this.hist[this.h] = x[k]; this.h = (this.h + 1) % N;
+        let y = 0;
+        for (let i = 0; i < N; i++) y += this.taps[i] * this.hist[(this.h + i) % N];
+        while (this.pos <= this.idx) { const f = this.pos - (this.idx - 1); this.pousser(this.prec + (y - this.prec) * f); this.pos += this.ratio; }
+        this.prec = y; this.idx++;
+      }
+      return true;
+    }
+  }
+  registerProcessor("capteur", Capteur);`;
+  await audioCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
+  const source = audioCtx.createMediaStreamSource(flux);
+  noeudAudio = new AudioWorkletNode(audioCtx, "capteur");
+  const silence = audioCtx.createGain(); silence.gain.value = 0;
+  source.connect(noeudAudio); noeudAudio.connect(silence); silence.connect(audioCtx.destination);
+  noeudAudio.port.onmessage = (e) => {
+    const t = maintenant();
+    niveauDb = Math.max(-90, 20 * Math.log10(Math.max(e.data.rms, 1e-6)));
+    const largeur = `${Math.max(0, Math.min(100, (niveauDb + 70) / 60 * 100))}%`;
+    $("niveau-test").style.width = largeur; $("niveau-salle").style.width = largeur;
+    if (enregistrement?.actif) {
+      enregistrement.audio.push(e.data.pcm);
+      enregistrement.echantillons += e.data.pcm.length;
+      enregistrement.sync.push([enregistrement.echantillons, secondes(t), niveauDb]);
+    }
+  };
+  await audioCtx.resume();
+}
+
+async function chargerModeles() {
+  const fichiers = await FilesetResolver.forVisionTasks(WASM);
+  const creer = async (delegate) => {
+    const g = await GestureRecognizer.createFromOptions(fichiers, {
+      baseOptions: { modelAssetPath: MODELE_GESTES, delegate }, runningMode: "VIDEO", numHands: 1,
+      cannedGesturesClassifierOptions: { maxResults: -1, scoreThreshold: 0 } });
+    const f = await FaceLandmarker.createFromOptions(fichiers, {
+      baseOptions: { modelAssetPath: MODELE_VISAGE, delegate }, runningMode: "VIDEO", numFaces: 1,
+      outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true });
+    return [g, f];
+  };
+  try { [gestes, visage] = await creer("GPU"); delegue = "GPU"; }
+  catch (e) { console.warn("GPU indisponible, CPU", e); [gestes, visage] = await creer("CPU"); delegue = "CPU"; }
+  modelesPrets = true;
+  $("chargement").textContent = "Modèles prêts."; $("chargement").className = "ok";
+  $("bouton-entrainement").disabled = false; $("bouton-commencer").disabled = false;
+}
+
+function planifierImage() {
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(() => { surImage(); planifierImage(); });
+  else requestAnimationFrame(() => { if (video.currentTime !== derniereImage) { derniereImage = video.currentTime; surImage(); } planifierImage(); });
+}
+
+function surImage() {
+  const W = canevas.width, H = canevas.height;
+  ctx2d.save(); ctx2d.scale(-1, 1); ctx2d.drawImage(video, -W, 0, W, H); ctx2d.restore();   // miroir, comme l'enregistreur
+  const debut = maintenant();
+  if (modelesPrets) {
+    nImages++;
+    const ts = Math.max(Math.round(debut), dernierTs + 1); dernierTs = ts;
+    const tourGestes = !alterner || nImages % 2 === 0, tourRegard = !alterner || nImages % 2 === 1;
+    let rg = null, rv = null;
+    try {
+      if (tourGestes) rg = gestes.recognizeForVideo(canevas, ts);
+      if (tourRegard) rv = visage.detectForVideo(canevas, ts);
+    } catch (e) { console.warn(e); }
+    const duree = maintenant() - debut;
+    tempsTraitement = tempsTraitement ? 0.95 * tempsTraitement + 0.05 * duree : duree;
+    if (!alterner && nImages > 60 && tempsTraitement > 55) { alterner = true; evenement("alterner", { temps_ms: Math.round(tempsTraitement) }); }
+    if (ipsLisse === 0) ipsLisse = 15;
+    const dt = (debut - (surImage.precedent || debut)) / 1000; surImage.precedent = debut;
+    if (dt > 0) ipsLisse = 0.9 * ipsLisse + 0.1 / dt;
+    if (tourGestes) dernierResultat.main = !!rg?.landmarks?.length;
+    if (tourRegard) dernierResultat.visage = !!rv?.faceLandmarks?.length;
+    if (enregistrement?.actif) enregistrerLigne(secondes(debut), ts, tourGestes, tourRegard, rg, rv);
+  }
+  dessinerApercus();
+}
+
+function enregistrerLigne(t, ts, tourGestes, tourRegard, rg, rv) {
+  const e = enregistrement;
+  if (!e.morceau || e.remplies === e.morceau.length / K) { e.morceau = new Float32Array(K * 600); e.morceaux.push(e.morceau); e.remplies = 0; }
+  const l = e.morceau.subarray(e.remplies * K, (e.remplies + 1) * K);
+  l.fill(NaN);
+  l[POS.t] = t; l[POS.ts_ms] = ts; l[POS.ips] = ipsLisse;
+  l[POS.traite_gestes] = tourGestes ? 1 : 0; l[POS.traite_regard] = tourRegard ? 1 : 0;
+  l[POS.main_presente] = 0; l[POS.main_cote] = -1; l[POS.visage_present] = 0;
+  if (tourGestes && rg?.landmarks?.length) {
+    l[POS.main_presente] = 1;
+    const cote = rg.handedness?.[0]?.[0] || rg.handednesses?.[0]?.[0];
+    if (cote) { l[POS.main_cote] = cote.categoryName === "Left" ? 0 : cote.categoryName === "Right" ? 1 : -1; l[POS.main_score] = cote.score; }
+    for (let i = 0; i < 8; i++) l[POS.gestes + i] = 0;
+    for (const c of rg.gestures?.[0] || []) { const i = CATEGORIES_GESTES.indexOf(c.categoryName); if (i >= 0) l[POS.gestes + i] = c.score; }
+    rg.landmarks[0].forEach((p, i) => { l[POS.main_image + 3 * i] = p.x; l[POS.main_image + 3 * i + 1] = p.y; l[POS.main_image + 3 * i + 2] = p.z; });
+    (rg.worldLandmarks?.[0] || []).forEach((p, i) => { l[POS.main_monde + 3 * i] = p.x; l[POS.main_monde + 3 * i + 1] = p.y; l[POS.main_monde + 3 * i + 2] = p.z; });
+  }
+  if (tourRegard && rv?.faceLandmarks?.length) {
+    l[POS.visage_present] = 1;
+    const pts = rv.faceLandmarks[0];
+    POINTS_VISAGE.forEach((j, i) => { const p = pts[j]; if (p) { l[POS.visage_points + 3 * i] = p.x; l[POS.visage_points + 3 * i + 1] = p.y; l[POS.visage_points + 3 * i + 2] = p.z; } });
+    for (const c of rv.faceBlendshapes?.[0]?.categories || []) if (c.index >= 0 && c.index < 52) l[POS.blendshapes + c.index] = c.score;
+    const m = rv.facialTransformationMatrixes?.[0]?.data;
+    if (m && m.length === 16) for (let i = 0; i < 16; i++) l[POS.pose + i] = m[i];
+  }
+  e.remplies++; e.images++;
+}
+
+function dessinerApercus() {
+  for (const id of ["apercu-test", "apercu-salle"]) {
+    const c = $(id);
+    if (c.offsetParent === null) continue;
+    const g = c.getContext("2d");
+    g.drawImage(canevas, 0, 0, c.width, c.height);
+  }
+  if (!$("ecran-test").classList.contains("cache")) {
+    const v = (id, ok, oui, non) => { $(id).textContent = ok ? oui : non; $(id).className = ok ? "ok" : "attention"; };
+    if (modelesPrets) { v("voyant-visage", dernierResultat.visage, "vu", "pas vu"); v("voyant-main", dernierResultat.main, "vue", "pas vue"); }
+    v("voyant-micro", niveauDb > -55, `${niveauDb.toFixed(0)} dB`, `${niveauDb.toFixed(0)} dB (parlez)`);
+  }
+}
+
+// ===================================================================== séance : données
+function secondes(tms) { return enregistrement ? (tms - enregistrement.t0) / 1000 : 0; }
+
+function evenement(type, donnees = {}, tms = maintenant()) {
+  if (enregistrement?.actif) enregistrement.evenements.push({ t: +secondes(tms).toFixed(4), type, ...donnees });
+}
+
+function nouvelEnregistrement() {
+  const piste = flux.getVideoTracks()[0], micro = flux.getAudioTracks()[0];
+  enregistrement = {
+    actif: true, t0: maintenant(), debut: new Date(),
+    morceaux: [], morceau: null, remplies: 0, images: 0,
+    audio: [], echantillons: 0, sync: [], evenements: [], essais: [],
+    camera: { largeur: canevas.width, hauteur: canevas.height, miroir: true, nom: piste?.label || "", reglages: piste?.getSettings?.() || {} },
+    micro: { nom: micro?.label || "", frequence_source: audioCtx.sampleRate, reglages: micro?.getSettings?.() || {} },
+  };
+  evenement("camera_ouverte", { taille: [canevas.width, canevas.height], pilote: "navigateur" });
+  evenement("micro_ouvert", { peripherique: micro?.label || "", frequence: 16000, frequence_source: audioCtx.sampleRate });
+}
+
+function planDe(code, cond) {
+  const f = SEANCES.format_plan, act = SEANCES.protocole.activites;
+  return SEANCES.plans[code][cond].map(ligne => {
+    const e = Object.fromEntries(f.map((c, i) => [c, ligne[i]]));
+    e.modalites = e.modalites ? e.modalites.split("+") : [];
+    e.activite = e.activite >= 0 ? act[e.activite] : "";
+    e.tentative = 1;
+    return e;
+  });
+}
+
+function planEntrainement() {
+  const p = SEANCES.protocole;
+  return p.actions.map((a, i) => {
+    const iApp = (i + 1) % p.appareils.length, app = p.appareils[iApp];
+    // phrases longues rangées appareil par appareil, action par action (recherche.protocole)
+    const phrase = p.phrases[iApp * p.actions.length + i] || `${a.verbe} ${app.article} ${app.nom}`;
+    return { numero: i + 1, type: "commande", appareil: app.id, action: a.id, phrase,
+             geste: a.geste, modalites: ["regard", "voix", "geste"], omise: "", activite: "", duree_s: p.durees_s.action, tentative: 1 };
+  });
+}
+
+// ===================================================================== déroulé (port de tools/salle_enregistrement.py)
+class Salle {
+  constructor(plan, { enregistrer, calibrer }) {
+    this.p = SEANCES.protocole;
+    this.file = plan.slice(); this.indice = -1; this.enregistrer = enregistrer;
+    this.etat = calibrer ? "preparation" : "attente"; this.phase = "";
+    this.tConsigne = this.tAction = this.tFin = null; this.aRefaire = false;
+    this.derniereTerminee = null; this.tDerniereTerminee = 0; this.invalides = new Set();
+    this.compteurs = { ok: 0, a_refaire: 0, interrompu: 0, aucune: 0 };
+    this.nPrevus = plan.filter(e => e.type === "commande").length;
+    this.graine = 12345; for (const c of participant + condition) this.graine = (this.graine * 31 + c.charCodeAt(0)) >>> 0;
+    this.confirmation = null; this.message = ""; this.tMessage = 0;
+    this.tEtat = maintenant(); this.calibration = null; this.apresCalibration = "debut";
+    this.minuterie = setInterval(() => this.tic(), 30);
+  }
+  hasard(a, b) { this.graine = (1103515245 * this.graine + 12345) >>> 0; return a + (this.graine % (b - a + 1)); }
+  dire(m) { this.message = m; this.tMessage = maintenant(); }
+  confirme(action) {
+    const t = maintenant();
+    if (this.confirmation && this.confirmation[0] === action && t - this.confirmation[1] < CONFIRMATION_S * 1000) { this.confirmation = null; return true; }
+    this.confirmation = [action, t]; return false;
+  }
+  ev(type, d = {}, t = maintenant()) { if (this.enregistrer) evenement(type, d, t); }
+  essai(e, tc, ta, tf, statut) {
+    if (!this.enregistrer) return;
+    const s = (x) => x == null ? "" : +secondes(x).toFixed(4);
+    enregistrement.essais.push({ ...e, modalites: e.modalites.join("+"), t_consigne: s(tc), t_action: s(ta), t_fin: s(tf), statut });
+  }
+
+  // --- touches
+  espace() {
+    if (["essai", "aucune"].includes(this.etat)) { this.interrompre("pause demandée"); this.etat = "pause"; this.ev("pause_debut"); }
+    else if (this.etat === "pause") { this.ev("pause_fin"); this.suivant(); }
+  }
+  recalibrer() { if (this.etat === "pause" && this.enregistrer) { this.apresCalibration = "pause"; this.etat = "preparation"; this.tEtat = maintenant(); } }
+  rate() {
+    if (this.etat !== "essai") return;
+    const essai = this.file[this.indice];
+    if (["action", "repos"].includes(this.phase)) {
+      if (!this.aRefaire) { this.aRefaire = true; this.reprogrammer(essai); this.dire(`Essai marqué raté : il sera refait plus loin.`); }
+      return;
+    }
+    const prec = this.derniereTerminee;
+    const recent = maintenant() - this.tDerniereTerminee < (this.p.durees_s.consigne + 2) * 1000;
+    const cle = prec ? `${prec.numero}/${prec.tentative}` : "";
+    if (prec && recent && !this.invalides.has(cle)) {
+      this.invalides.add(cle); this.ev("essai_invalide", { numero: prec.numero, tentative: prec.tentative });
+      this.compteurs.ok--; this.compteurs.a_refaire++; this.reprogrammer(prec); this.dire("Essai précédent marqué raté : il sera refait plus loin.");
+    }
+  }
+  arreter() {
+    if (this.etat === "fin") return;
+    if (!this.confirme("arreter")) { this.dire("Échap (ou le bouton) encore une fois pour arrêter la séance."); return; }
+    this.interrompre("séance arrêtée par le participant"); this.terminer("arrêt participant");
+  }
+  reprogrammer(e) { const copie = { ...e, tentative: e.tentative + 1 }; this.file.splice(Math.min(this.file.length, this.indice + 1 + this.hasard(2, 5)), 0, copie); }
+
+  // --- déroulé
+  suivant() {
+    this.indice++;
+    if (this.indice >= this.file.length) { this.terminer("plan terminé"); return; }
+    const e = this.file[this.indice], t = maintenant();
+    if (e.type === "pause") { this.etat = "pause"; this.ev("pause_debut", { numero: e.numero }, t); }
+    else if (e.type === "aucune") { this.etat = "aucune"; this.tConsigne = this.tAction = t; this.ev("aucune_debut", { numero: e.numero, activite: e.activite }, t); }
+    else { this.etat = "essai"; this.phase = "consigne"; this.aRefaire = false; this.tConsigne = t; this.tAction = this.tFin = null;
+           this.ev("consigne", { numero: e.numero, tentative: e.tentative, commande: `${e.action}_${e.appareil}` }, t); }
+  }
+  interrompre(raison) {
+    if (!["essai", "aucune"].includes(this.etat)) return;
+    const e = this.file[this.indice];
+    if (this.etat === "essai" && this.phase === "repos") { this.clore(e); return; }
+    this.essai(e, this.tConsigne, this.tAction, maintenant(), "interrompu");
+    this.ev("essai_interrompu", { numero: e.numero, raison }); this.compteurs.interrompu++;
+    if (e.type === "aucune") this.file.splice(this.indice + 1, 0, e);
+    else if (!this.aRefaire) this.file.splice(this.indice + 1, 0, { ...e, tentative: e.tentative + 1 });
+  }
+  clore(e) {
+    const statut = this.aRefaire ? "a_refaire" : "ok";
+    this.essai(e, this.tConsigne, this.tAction, this.tFin, statut); this.compteurs[statut]++;
+    this.derniereTerminee = statut === "ok" ? e : null; this.tDerniereTerminee = maintenant();
+  }
+  terminer(raison) {
+    if (this.etat === "fin") return;
+    this.etat = "fin"; clearInterval(this.minuterie);
+    this.ev("seance_fin", { raison });
+    finDeSalle(this, raison);
+  }
+  tic() {
+    const t = maintenant(), p = this.p;
+    if (this.etat === "preparation") {         // « fixez chaque appareil » puis calibration
+      if (t - this.tEtat > 3000) { this.etat = "calibration"; this.calibration = { zone: 0, tZone: t, phase: "" }; this.ev("calibration_debut", { zones: p.appareils.map(a => a.id) }, t); }
+    } else if (this.etat === "calibration") {
+      const c = this.calibration, ecoule = (t - c.tZone) / 1000;
+      const phase = ecoule < STABILISATION_S ? "stabilisation" : "acquisition";
+      if (phase !== c.phase) { c.phase = phase; this.ev("calibration_zone", { zone: p.appareils[c.zone].id, phase }, t); }
+      if (ecoule >= STABILISATION_S + ACQUISITION_S) {
+        c.zone++; c.tZone = t; c.phase = "";
+        if (c.zone >= p.appareils.length) {
+          this.ev("calibration_fin", {}, t); this.calibration = null;
+          if (this.apresCalibration === "pause") { this.etat = "pause"; this.dire("Regard recalibré."); }
+          else { this.ev("seance_debut", { avertissements: [] }, t); this.suivant(); }
+        }
+      }
+    } else if (this.etat === "attente") {
+      if (t - this.tEtat > 2000) this.suivant();
+    } else if (this.etat === "aucune") {
+      const e = this.file[this.indice];
+      if (t >= this.tAction + e.duree_s * 1000) {
+        this.essai(e, this.tConsigne, this.tAction, t, "ok"); this.ev("aucune_fin", { numero: e.numero }, t);
+        this.compteurs.aucune++; this.suivant();
+      }
+    } else if (this.etat === "essai") {
+      const e = this.file[this.indice];
+      if (this.phase === "consigne" && t >= this.tConsigne + p.durees_s.consigne * 1000) {
+        this.phase = "action"; this.tAction = t; this.ev("action", { numero: e.numero, tentative: e.tentative }, t);
+      } else if (this.phase === "action" && t >= this.tAction + e.duree_s * 1000) {
+        this.phase = "repos"; this.tFin = t;
+      } else if (this.phase === "repos" && t >= this.tFin + p.durees_s.repos * 1000) {
+        this.clore(e); this.suivant();
+      }
+    }
+    if (this.etat !== "fin") this.dessiner(t);
+  }
+
+  // --- affichage
+  dessiner(t) {
+    const p = this.p, e = this.file[this.indice];
+    const tuiles = p.appareils.map((_, i) => $(`tuile-${i}`));
+    tuiles.forEach(x => x.className = "tuile");
+    let titre = "", couleur = "var(--texte)", lignes = null, libre = "", progression = 0, barre = "", couleurBarre = "var(--bleu)";
+    if (this.etat === "preparation") {
+      titre = "Calibration du regard"; libre = "Gardez la tête immobile et fixez des yeux chaque appareil qui s'allume en bleu.";
+      progression = (t - this.tEtat) / 3000; barre = "c'est parti dans un instant…";
+    } else if (this.etat === "calibration") {
+      const c = this.calibration; tuiles[c.zone]?.classList.add("calib");
+      titre = `Fixez : ${p.appareils[c.zone].nom.toUpperCase()}`; couleur = "var(--bleu)";
+      libre = "Les yeux sur l'appareil allumé, sans bouger la tête.";
+      progression = (c.zone + Math.min(1, (t - c.tZone) / 1000 / (STABILISATION_S + ACQUISITION_S))) / p.appareils.length;
+    } else if (this.etat === "attente") {
+      titre = "Entraînement"; libre = "Quatre essais pour essayer, rien n'est enregistré."; progression = (t - this.tEtat) / 2000;
+    } else if (this.etat === "pause") {
+      titre = "Pause"; couleur = "var(--ambre)";
+      libre = "Soufflez un peu. Espace (ou le bouton) pour reprendre." + (this.enregistrer ? "<br><span class='discret'>Vous avez changé de place ? Touche C pour recalibrer le regard.</span>" : "");
+    } else if (this.etat === "aucune") {
+      titre = "Pas de commande"; couleur = "var(--bleu)"; libre = e.activite;
+      progression = (t - this.tAction) / (e.duree_s * 1000); barre = `${Math.max(0, e.duree_s - (t - this.tAction) / 1000).toFixed(0)} s`;
+    } else if (this.etat === "essai") {
+      const app = p.appareils.find(a => a.id === e.appareil);
+      const iApp = p.appareils.indexOf(app);
+      if (this.phase === "consigne") {
+        titre = "Prochaine commande"; couleur = couleurBarre = "var(--ambre)";
+        const reste = p.durees_s.consigne - (t - this.tConsigne) / 1000;
+        progression = 1 - reste / p.durees_s.consigne; barre = reste > 0.5 ? `à vous dans ${Math.max(0, reste).toFixed(0)} s` : "prêt…";
+        if (e.modalites.includes("regard")) tuiles[iApp].classList.add("cible");
+      } else if (this.phase === "action") {
+        titre = "À vous !"; couleur = couleurBarre = "var(--vert)";
+        const reste = e.duree_s - (t - this.tAction) / 1000;
+        progression = 1 - reste / e.duree_s; barre = `${Math.max(0, reste).toFixed(1)} s`;
+        if (e.modalites.includes("regard")) tuiles[iApp].classList.add("action");
+      } else { titre = "…"; couleur = "var(--discret)"; progression = 1; }
+      lignes = [
+        ["Regardez", e.modalites.includes("regard") ? app.nom.toUpperCase() : "le centre de l'écran (pas l'appareil)", !e.modalites.includes("regard")],
+        ["Dites", e.modalites.includes("voix") ? `« ${e.phrase} »` : "rien", !e.modalites.includes("voix")],
+        ["Geste", e.modalites.includes("geste") ? `${EMOJI_GESTE[e.geste] || ""} ${p.noms_gestes[e.geste]}, main levée` : "aucun, mains au repos", !e.modalites.includes("geste")],
+      ];
+    }
+    $("titre").textContent = titre; $("titre").style.color = couleur;
+    $("consigne").innerHTML = lignes ? lignes.map(([a, b, omis]) => `<div class="etiquette">${a}</div><div class="valeur${omis ? " omis" : ""}">${b}</div>`).join("") : "";
+    $("texte-libre").innerHTML = libre;
+    $("reprise").textContent = this.etat === "essai" && e.tentative > 1 ? `essai repris (${e.tentative}e fois)` : "";
+    $("barre").firstElementChild.style.width = `${Math.max(0, Math.min(1, progression)) * 100}%`;
+    $("barre").firstElementChild.style.background = couleurBarre;
+    $("barre-texte").textContent = barre;
+    const faits = this.compteurs.ok + this.compteurs.a_refaire;
+    $("avancement").textContent = this.enregistrer ? `${Math.min(faits, this.nPrevus)} / ${this.nPrevus} essais` : "entraînement";
+    $("bouton-pause").textContent = this.etat === "pause" ? "Reprendre (Espace)" : "Pause (Espace)";
+    $("message").textContent = t - this.tMessage < 4000 ? this.message : "";
+  }
+}
+
+// ===================================================================== commandes de la pièce
+document.addEventListener("keydown", (ev) => {
+  if (!salle || salle.etat === "fin") return;
+  if (ev.code === "Space") { ev.preventDefault(); salle.espace(); }
+  else if (ev.code === "KeyR") salle.rate();
+  else if (ev.code === "KeyC") salle.recalibrer();
+  else if (ev.code === "Escape") { ev.preventDefault(); salle.arreter(); }
+});
+$("bouton-pause").addEventListener("click", (e) => { e.currentTarget.blur(); salle?.espace(); });
+$("bouton-rate").addEventListener("click", (e) => { e.currentTarget.blur(); salle?.rate(); });
+$("bouton-arreter").addEventListener("click", (e) => { e.currentTarget.blur(); salle?.arreter(); });
+
+async function pleinEcran() { try { await document.documentElement.requestFullscreen(); } catch (e) { /* pas grave */ } }
+
+$("bouton-entrainement").addEventListener("click", async () => {
+  await pleinEcran(); montrer("salle");
+  salle = new Salle(planEntrainement(), { enregistrer: false, calibrer: false });
+});
+
+$("bouton-commencer").addEventListener("click", async () => {
+  if (!modelesPrets) return;
+  await pleinEcran(); montrer("salle");
+  nouvelEnregistrement();
+  enregistrement.plan = planDe(participant, condition);
+  salle = new Salle(enregistrement.plan, { enregistrer: true, calibrer: true });
+});
+
+window.addEventListener("beforeunload", (ev) => {
+  if ((enregistrement && enregistrement.actif) || (dernierZip && !dernierZip.telecharge)) { ev.preventDefault(); ev.returnValue = ""; }
+});
+
+// ===================================================================== fin : le fichier .zip
+function finDeSalle(s, raison) {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (!s.enregistrer) { salle = null; montrer("ecran-test"); return; }
+  enregistrement.actif = false;
+  salle = null;
+  montrer("ecran-fin");
+  $("fin-titre").textContent = raison === "plan terminé" ? "Séance terminée, merci !" : "Séance arrêtée";
+  setTimeout(() => construireZip(s, raison), 50);
+}
+
+function construireZip(s, raison) {
+  const e = enregistrement;
+  const n = e.images;
+  const trames = new Float32Array(n * K);
+  let k = 0;
+  for (const m of e.morceaux) { const utiles = Math.min(m.length / K, n - k); trames.set(m.subarray(0, utiles * K), k * K); k += utiles; }
+  const pcm = new Int16Array(e.echantillons);
+  let j = 0; for (const b of e.audio) { pcm.set(b, j); j += b.length; }
+  const sync = "echantillon,t,niveau_db\n" + e.sync.map(([a, b, c]) => `${a},${b.toFixed(4)},${c.toFixed(1)}`).join("\n") + "\n";
+  const debut = e.debut;
+  const pad = (x) => String(x).padStart(2, "0");
+  const horodatage = `${debut.getFullYear()}${pad(debut.getMonth() + 1)}${pad(debut.getDate())}-${pad(debut.getHours())}${pad(debut.getMinutes())}${pad(debut.getSeconds())}`;
+  const meta = {
+    format: "seance-web-v1", version_page: VERSION_PAGE, participant, condition,
+    debut: debut.toISOString(), debut_local: horodatage, fin: new Date().toISOString(),
+    duree_s: +((maintenant() - e.t0) / 1000).toFixed(1), raison, compteurs: s.compteurs,
+    essais_ok: s.compteurs.ok, essais_a_refaire: s.compteurs.a_refaire, essais_interrompus: s.compteurs.interrompu, blocs_aucune: s.compteurs.aucune,
+    protocole: SEANCES.protocole, camera: e.camera, micro: e.micro,
+    ecran: { largeur: screen.width, hauteur: screen.height, fenetre: [innerWidth, innerHeight], ratio_pixels: devicePixelRatio },
+    navigateur: navigator.userAgent, versions: { tasks_vision: VERSION_TASKS, page: VERSION_PAGE, delegue },
+    alterner, images: n, colonnes: COLONNES, points_visage: POINTS_VISAGE, categories_gestes: CATEGORIES_GESTES,
+    audio: { frequence: 16000, echantillons: e.echantillons },
+  };
+  const fichiers = {
+    "meta.json": strToU8(JSON.stringify(meta)),
+    "plan.json": strToU8(JSON.stringify(e.plan)),
+    "essais.json": strToU8(JSON.stringify(e.essais)),
+    "evenements.json": strToU8(JSON.stringify(e.evenements)),
+    "audio_sync.csv": strToU8(sync),
+    "trames.f32": new Uint8Array(trames.buffer),
+    "audio.pcm16": new Uint8Array(pcm.buffer),
+  };
+  const zip = zipSync(fichiers, { level: 6 });
+  dernierNom = `seance_${participant}_${condition}_${horodatage}.zip`;
+  dernierZip = new Blob([zip], { type: "application/zip" });
+  dernierZip.telecharge = false;
+  $("fin-nom").textContent = dernierNom;
+  $("fin-taille").textContent = `${(zip.length / 1e6).toFixed(0)} Mo`;
+  $("fin-etat").textContent = `Fichier prêt : ${s.compteurs.ok} essais réussis, ${(meta.duree_s / 60).toFixed(0)} min.`;
+  $("bouton-retelecharger").disabled = false;
+  telecharger();
+  const autre = Object.keys(SEANCES.conditions).find(c => c !== condition);
+  if (autre) { $("fin-autre").textContent = autre; $("fin-suite").classList.remove("cache"); }
+}
+
+function telecharger() {
+  if (!dernierZip) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(dernierZip); a.download = dernierNom;
+  document.body.appendChild(a); a.click(); a.remove();
+  dernierZip.telecharge = true;
+}
+$("bouton-retelecharger").addEventListener("click", telecharger);
+$("bouton-autre").addEventListener("click", () => {
+  const autre = Object.keys(SEANCES.conditions).find(c => c !== condition);
+  condition = autre; $("condition").value = autre; $("condition").dispatchEvent(new Event("change"));
+  enregistrement = null; montrer("ecran-test");
+  $("erreur-test").textContent = `Séance « ${autre} » : ${SEANCES.conditions[autre]}`;
+  $("erreur-test").className = "attention";
+});
+
+// ===================================================================== démarrage
+verifierPoste();
+chargerSeances().catch(e => { $("erreur-accueil").textContent = `Page incomplète (${e.message}) : prévenez la personne qui vous a envoyé le lien.`; });
+</script>
+</body>
+</html>
