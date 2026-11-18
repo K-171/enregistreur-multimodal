@@ -218,7 +218,7 @@ import { FilesetResolver, GestureRecognizer, FaceLandmarker } from "https://cdn.
 import { zipSync, strToU8 } from "https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js";
 
 // ===================================================================== constantes
-const VERSION_PAGE = "1.0.0";
+const VERSION_PAGE = "1.1.0";
 const VERSION_TASKS = "1.2.3";
 const WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION_TASKS}/wasm`;
 const MODELE_GESTES = "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/latest/gesture_recognizer.task";
@@ -502,6 +502,60 @@ function nouvelEnregistrement() {
   };
   evenement("camera_ouverte", { taille: [canevas.width, canevas.height], pilote: "navigateur" });
   evenement("micro_ouvert", { peripherique: micro?.label || "", frequence: 16000, frequence_source: audioCtx.sampleRate });
+  demarrerEnregistreurSon();
+}
+
+// ===================================================================== son : enregistreur du navigateur
+// Le flux direct (AudioWorklet) perd des morceaux de son quand l'ordinateur est très chargé (MediaPipe) :
+// jusqu'à un quart sur un portable modeste (séances W02). L'enregistreur du navigateur (MediaRecorder)
+// met le son en mémoire tampon et ne perd rien ; on le décode à 16 kHz à la fin. Le flux direct reste
+// en secours si le navigateur ne sait pas l'enregistrer ou le relire.
+function demarrerEnregistreurSon() {
+  const e = enregistrement;
+  e.son = { morceaux: [], t_debut: null, t_fin: null, type: "", erreur: "" };
+  try {
+    const types = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/webm", "audio/mp4"];
+    const type = types.find(t => MediaRecorder.isTypeSupported(t)) || "";
+    const rec = new MediaRecorder(new MediaStream(flux.getAudioTracks()), type ? { mimeType: type, audioBitsPerSecond: 96000 } : undefined);
+    rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) e.son.morceaux.push(ev.data); };
+    rec.onstart = () => { e.son.t_debut = secondes(maintenant()); };
+    rec.onerror = (ev) => { e.son.erreur = String(ev.error || ev); };
+    e.son.type = rec.mimeType || type;
+    e.son.rec = rec;
+    rec.start(2000);
+  } catch (err) { e.son.erreur = String(err); }
+}
+
+async function arreterEnregistreurSon() {
+  const s = enregistrement?.son;
+  if (!s?.rec || s.rec.state === "inactive") return;
+  await new Promise(r => { s.rec.addEventListener("stop", r, { once: true }); s.rec.stop(); });
+  s.t_fin = secondes(maintenant());
+}
+
+async function decoderSon() {
+  // → { pcm, sync, duree, ecoule } ou null (le flux direct prend alors le relais)
+  const s = enregistrement?.son;
+  if (!s || !s.morceaux.length || s.t_debut == null) return null;
+  const donnees = await new Blob(s.morceaux, { type: s.type }).arrayBuffer();
+  const brut = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(donnees);   // décodé à 16 kHz
+  const n = brut.length, canaux = brut.numberOfChannels;
+  const pcm = new Int16Array(n);
+  const voies = Array.from({ length: canaux }, (_, c) => brut.getChannelData(c));
+  for (let i = 0; i < n; i++) {
+    let v = 0; for (let c = 0; c < canaux; c++) v += voies[c][i];
+    v = Math.max(-1, Math.min(1, v / canaux));
+    pcm[i] = v < 0 ? v * 32768 : v * 32767;
+  }
+  // l'enregistreur ne perd rien : le son avance comme l'horloge entre son début et sa fin
+  const duree = n / 16000, ecoule = Math.max(1e-3, (s.t_fin ?? s.t_debut + duree) - s.t_debut);
+  const lignes = ["echantillon,t,niveau_db"];
+  for (let k = 800; k <= n; k += 800) {          // blocs de 50 ms, comme le micro de l'enregistreur
+    let somme = 0; for (let i = k - 800; i < k; i++) { const v = pcm[i] / 32768; somme += v * v; }
+    const db = Math.max(-90, 20 * Math.log10(Math.max(Math.sqrt(somme / 800), 1e-6)));
+    lignes.push(`${k},${(s.t_debut + (k / 16000) * Math.min(1.05, Math.max(0.95, ecoule / duree))).toFixed(4)},${db.toFixed(1)}`);
+  }
+  return { pcm: pcm.subarray(0, Math.floor(n / 800) * 800), sync: lignes.join("\n") + "\n", duree, ecoule };
 }
 
 function planDe(code, cond) {
@@ -745,31 +799,48 @@ function finDeSalle(s, raison) {
   salle = null;
   montrer("ecran-fin");
   $("fin-titre").textContent = raison === "plan terminé" ? "Séance terminée, merci !" : "Séance arrêtée";
-  setTimeout(() => construireZip(s, raison), 50);
+  setTimeout(() => construireZip(s, raison).catch(err => {
+    $("fin-etat").textContent = `Erreur en préparant le fichier : ${err.message || err}. Prévenez la personne qui vous a envoyé le lien.`;
+    $("fin-etat").className = "erreur";
+  }), 50);
 }
 
-function construireZip(s, raison) {
+async function construireZip(s, raison) {
   const e = enregistrement;
+  const dureeSeance = (maintenant() - e.t0) / 1000;
   const n = e.images;
   const trames = new Float32Array(n * K);
   let k = 0;
   for (const m of e.morceaux) { const utiles = Math.min(m.length / K, n - k); trames.set(m.subarray(0, utiles * K), k * K); k += utiles; }
-  const pcm = new Int16Array(e.echantillons);
-  let j = 0; for (const b of e.audio) { pcm.set(b, j); j += b.length; }
-  const sync = "echantillon,t,niveau_db\n" + e.sync.map(([a, b, c]) => `${a},${b.toFixed(4)},${c.toFixed(1)}`).join("\n") + "\n";
+  $("fin-etat").textContent = "Préparation du son…";
+  await arreterEnregistreurSon();
+  let son = null, sourceSon = "enregistreur", erreurSon = e.son?.erreur || "";
+  try { son = await decoderSon(); } catch (err) { erreurSon = String(err.message || err); }
+  let pcm, sync;
+  if (son) {
+    pcm = son.pcm; sync = son.sync;
+  } else {                                      // secours : le flux direct (peut avoir perdu des morceaux)
+    sourceSon = "flux";
+    pcm = new Int16Array(e.echantillons);
+    let j = 0; for (const b of e.audio) { pcm.set(b, j); j += b.length; }
+    sync = "echantillon,t,niveau_db\n" + e.sync.map(([a, b, c]) => `${a},${b.toFixed(4)},${c.toFixed(1)}`).join("\n") + "\n";
+  }
+  const sonFlux = e.echantillons / 16000;
   const debut = e.debut;
   const pad = (x) => String(x).padStart(2, "0");
   const horodatage = `${debut.getFullYear()}${pad(debut.getMonth() + 1)}${pad(debut.getDate())}-${pad(debut.getHours())}${pad(debut.getMinutes())}${pad(debut.getSeconds())}`;
   const meta = {
     format: "seance-web-v1", version_page: VERSION_PAGE, participant, condition,
     debut: debut.toISOString(), debut_local: horodatage, fin: new Date().toISOString(),
-    duree_s: +((maintenant() - e.t0) / 1000).toFixed(1), raison, compteurs: s.compteurs,
+    duree_s: +dureeSeance.toFixed(1), raison, compteurs: s.compteurs,
     essais_ok: s.compteurs.ok, essais_a_refaire: s.compteurs.a_refaire, essais_interrompus: s.compteurs.interrompu, blocs_aucune: s.compteurs.aucune,
     protocole: SEANCES.protocole, camera: e.camera, micro: e.micro,
     ecran: { largeur: screen.width, hauteur: screen.height, fenetre: [innerWidth, innerHeight], ratio_pixels: devicePixelRatio },
     navigateur: navigator.userAgent, versions: { tasks_vision: VERSION_TASKS, page: VERSION_PAGE, delegue },
     alterner, images: n, colonnes: COLONNES, points_visage: POINTS_VISAGE, categories_gestes: CATEGORIES_GESTES,
-    audio: { frequence: 16000, echantillons: e.echantillons },
+    audio: { frequence: 16000, echantillons: pcm.length, source: sourceSon, type: e.son?.type || "", erreur: erreurSon,
+             duree_s: +(pcm.length / 16000).toFixed(2), duree_horloge_s: son ? +son.ecoule.toFixed(2) : null,
+             duree_flux_direct_s: +sonFlux.toFixed(2) },
   };
   const fichiers = {
     "meta.json": strToU8(JSON.stringify(meta)),
