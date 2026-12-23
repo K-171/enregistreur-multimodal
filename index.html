@@ -76,6 +76,8 @@
   #apercu-salle { height: 100%; aspect-ratio: 4 / 3; border-radius: 10px; background: #000; border: 1px solid var(--trait); }
   #commandes-salle { display: flex; flex-direction: column; gap: 0.8vh; font-size: 1.6vh; color: var(--discret); min-width: 15vw; }
   #commandes-salle button { font-size: 1.6vh; padding: 0.6vh 0.8vw; }
+  #alerte { position: absolute; left: 25vw; right: 25vw; top: 3vh; padding: 1.4vh 1.5vw; border-radius: 12px;
+            background: var(--ambre); color: #111; font-size: 2.6vh; font-weight: 700; text-align: center; z-index: 5; }
   #message { position: absolute; left: 0; right: 0; bottom: 26vh; text-align: center; color: var(--ambre); font-size: 2vh; }
 </style>
 </head>
@@ -201,6 +203,7 @@
     <div id="barre-texte"></div>
   </div>
   <div id="message"></div>
+  <div id="alerte" class="cache"></div>
   <div id="bas">
     <canvas id="apercu-salle" width="320" height="240"></canvas>
     <div id="commandes-salle">
@@ -218,7 +221,10 @@ import { FilesetResolver, GestureRecognizer, FaceLandmarker } from "https://cdn.
 import { zipSync, strToU8 } from "https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js";
 
 // ===================================================================== constantes
-const VERSION_PAGE = "1.1.0";
+const VERSION_PAGE = "1.1.1";
+// Alertes en direct (1.1.1) : main absente pendant un geste demandé, caméra trop lente.
+const ALERTE_MAIN_MS = 1000;     // main pas vue depuis 1 s pendant l'action d'un essai avec geste
+const IPS_MIN = 15, ALERTE_LENT_MS = 5000;   // moins de 15 images/s pendant 5 s
 const VERSION_TASKS = "1.2.3";
 const WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION_TASKS}/wasm`;
 const MODELE_GESTES = "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/latest/gesture_recognizer.task";
@@ -249,6 +255,7 @@ let gestes = null, visage = null, modelesPrets = false, delegue = "GPU";
 let audioCtx = null, noeudAudio = null, niveauDb = -90;
 let ipsLisse = 0, dernierTs = 0, derniereImage = -1, nImages = 0, alterner = false, tempsTraitement = 0;
 let dernierResultat = { main: false, visage: false };
+let derniereMainVue = 0, debutLent = null;   // pour les alertes en direct
 let enregistrement = null;   // données de la séance en cours (null hors séance)
 let salle = null;            // déroulé en cours (entraînement ou séance)
 let participant = "", condition = "";
@@ -436,6 +443,8 @@ function surImage() {
     const dt = (debut - (surImage.precedent || debut)) / 1000; surImage.precedent = debut;
     if (dt > 0) ipsLisse = 0.9 * ipsLisse + 0.1 / dt;
     if (tourGestes) dernierResultat.main = !!rg?.landmarks?.length;
+    if (tourGestes && dernierResultat.main) derniereMainVue = debut;
+    if (nImages > 60 && ipsLisse < IPS_MIN) { if (debutLent === null) debutLent = debut; } else debutLent = null;
     if (tourRegard) dernierResultat.visage = !!rv?.faceLandmarks?.length;
     if (enregistrement?.actif) enregistrerLigne(secondes(debut), ts, tourGestes, tourRegard, rg, rv);
   }
@@ -705,6 +714,20 @@ class Salle {
   }
 
   // --- affichage
+  // --- alertes en direct : affichées en haut de l'écran, notées une fois par épisode dans les événements
+  alerter(t, e) {
+    let type = null, texte = "";
+    const geste = this.etat === "essai" && this.phase === "action" && e && [].concat(e.modalites || []).includes("geste");
+    if (geste && t - this.tAction > ALERTE_MAIN_MS && t - derniereMainVue > ALERTE_MAIN_MS) {
+      type = "main"; texte = "✋ Votre main n'est pas dans l'image : faites le geste devant la caméra, à hauteur de la poitrine.";
+    } else if (debutLent !== null && t - debutLent > ALERTE_LENT_MS && this.etat !== "pause") {
+      type = "lent"; texte = `🐢 Caméra trop lente (${ipsLisse.toFixed(0)} images/s) : fermez les autres onglets et programmes.`;
+    }
+    if (type && type !== this.alerteEnCours) this.ev("alerte", { type, ips: Math.round(ipsLisse) }, t);
+    this.alerteEnCours = type;
+    $("alerte").textContent = texte; $("alerte").classList.toggle("cache", !type);
+  }
+
   dessiner(t) {
     const p = this.p, e = this.file[this.indice];
     const tuiles = p.appareils.map((_, i) => $(`tuile-${i}`));
@@ -757,6 +780,7 @@ class Salle {
     $("avancement").textContent = this.enregistrer ? `${Math.min(faits, this.nPrevus)} / ${this.nPrevus} essais` : "entraînement";
     $("bouton-pause").textContent = this.etat === "pause" ? "Reprendre (Espace)" : "Pause (Espace)";
     $("message").textContent = t - this.tMessage < 4000 ? this.message : "";
+    this.alerter(t, e);
   }
 }
 
